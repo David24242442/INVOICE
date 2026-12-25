@@ -7,7 +7,10 @@ const state = {
     refreshInterval: 1800, // 30 minutes in seconds
     countdown: 1800,
     timer: null,
-    currentFilter: 'all'
+    currentFilter: 'all',
+    selectMode: false,
+    siteMode: false,
+    selectedCards: new Set()
 };
 
 // Initialize
@@ -51,6 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Explicit Apply button with loading spinner
     document.getElementById('btn-apply-filter').addEventListener('click', async () => {
+        // Guarantee we capture the exact date currently in the picker input
+        const datePicker = document.getElementById('date-picker');
+        if (datePicker && datePicker.value) {
+            state.date = datePicker.value;
+        }
+
         const applyBtn = document.getElementById('btn-apply-filter');
         const originalText = applyBtn.innerHTML;
         
@@ -59,7 +68,18 @@ document.addEventListener('DOMContentLoaded', () => {
         applyBtn.style.pointerEvents = 'none';
         
         try {
-            await fetchAllData(false); // Force fresh fetch
+            // If cards are selected, only fetch for those cards
+            if (state.selectedCards.size > 0) {
+                const codes = Array.from(state.selectedCards);
+                showToast(`Filtering ${codes.length} selected store(s)...`, 'success');
+                await fetchStatus(); // Always refresh status for all
+                await Promise.all([
+                    fetchCountsForStores(codes, false),
+                    fetchSyncStatusForStores(codes, false)
+                ]);
+            } else {
+                await fetchAllData(false); // Force fresh fetch for all
+            }
         } catch (error) {
             console.error("Filter failed:", error);
             showToast("Failed to refresh some stores. Check console for details.", "error");
@@ -67,6 +87,59 @@ document.addEventListener('DOMContentLoaded', () => {
             applyBtn.innerHTML = originalText;
             applyBtn.disabled = false;
             applyBtn.style.pointerEvents = 'auto';
+            // Completion notification
+            if (state.selectedCards.size > 0) {
+                showToast(`✅ Filter complete for ${state.selectedCards.size} selected store(s)`, 'success');
+            } else {
+                showToast(`✅ Filter complete — all stores updated for ${state.date}`, 'success');
+            }
+        }
+    });
+
+    // Refresh Status Only button
+    document.getElementById('btn-refresh-status').addEventListener('click', async () => {
+        const btn = document.getElementById('btn-refresh-status');
+        btn.classList.add('refreshing');
+        try {
+            await fetchStatus();
+            showToast('Server status refreshed', 'success');
+        } catch (error) {
+            showToast('Failed to refresh status', 'error');
+        } finally {
+            btn.classList.remove('refreshing');
+        }
+    });
+
+    // Select Mode toggle
+    document.getElementById('select-mode-toggle').addEventListener('change', (e) => {
+        state.selectMode = e.target.checked;
+        const grid = document.querySelector('.store-grid');
+        if (state.selectMode) {
+            grid.classList.add('select-mode');
+            // Turn off Site Mode if it's on
+            if (state.siteMode) {
+                state.siteMode = false;
+                document.getElementById('site-mode-toggle').checked = false;
+            }
+        } else {
+            grid.classList.remove('select-mode');
+            // Clear all selections when turning off
+            clearAllSelections();
+        }
+    });
+
+    // Site Mode toggle
+    document.getElementById('site-mode-toggle').addEventListener('change', (e) => {
+        state.siteMode = e.target.checked;
+        if (state.siteMode) {
+            // Turn off Select Mode if it's on
+            if (state.selectMode) {
+                state.selectMode = false;
+                document.getElementById('select-mode-toggle').checked = false;
+                document.querySelector('.store-grid').classList.remove('select-mode');
+                clearAllSelections();
+            }
+            showToast('Site mode ON — click a card to open its store site', 'success');
         }
     });
     
@@ -188,10 +261,17 @@ async function fetchStatus() {
 }
 
 async function fetchCounts(useCache) {
-    // Show skeletons
-    document.querySelectorAll('.invoice-count').forEach(el => el.classList.add('skeleton'));
+    return fetchCountsForStores(Object.keys(state.stores), useCache);
+}
+
+async function fetchCountsForStores(storeCodes, useCache) {
+    // Show skeletons for target stores
+    storeCodes.forEach(code => {
+        const el = document.getElementById(`count-${code}`);
+        if (el) el.classList.add('skeleton');
+    });
     
-    const promises = Object.keys(state.stores).map(async (code) => {
+    const promises = storeCodes.map(async (code) => {
         try {
             const cacheParam = useCache ? '&use_cache=true' : `&_t=${Date.now()}`;
             const response = await fetch(`api/store_invoice_count.php?store_code=${code}&date=${state.date}${cacheParam}`);
@@ -233,7 +313,7 @@ async function fetchCounts(useCache) {
                 updateMiniSyncTime(code, 'alert', info.last_alert);
                 updateMiniSyncTime(code, 'mgr', info.last_manager);
 
-                // Update Match Status (Strict)
+                // Update Match Status (Strict) — also controls Sync button
                 updateMatchStatus(code, info);
             }
         } catch (e) {
@@ -246,8 +326,11 @@ async function fetchCounts(useCache) {
 }
 
 async function fetchSyncStatus(useCache) {
-    // Make parallel async requests to each store to avoid 30s timeout PHP errors!
-    const promises = Object.keys(state.stores).map(async (code) => {
+    return fetchSyncStatusForStores(Object.keys(state.stores), useCache);
+}
+
+async function fetchSyncStatusForStores(storeCodes, useCache) {
+    const promises = storeCodes.map(async (code) => {
         try {
             const cacheParam = useCache ? '&use_cache=true' : `&_t=${Date.now()}`;
             const response = await fetch(`api/store_sync_status.php?store_code=${code}&date=${state.date}${cacheParam}`);
@@ -312,7 +395,7 @@ function updateCardStatus(code) {
         }
     }
     
-    // Update Sync Status
+    // Update Sync Status (visual indicators only — button is controlled by updateMatchStatus)
     if (s.lastSync !== undefined) {
         card.classList.remove('status-current', 'status-behind-1', 'status-behind-2');
         
@@ -320,19 +403,11 @@ function updateCardStatus(code) {
         
         if (!s.isBehind) {
             if (s.isAhead) {
-                card.classList.add('status-behind-1'); // Use yellow border for ahead
+                card.classList.add('status-behind-1');
                 syncTime.style.color = 'var(--warning)';
-                if (s.online) {
-                    syncBtn.disabled = true;
-                    syncBtn.innerHTML = 'Ahead Sync';
-                }
             } else {
                 card.classList.add('status-current');
                 syncTime.style.color = 'var(--success)';
-                if (s.online) {
-                    syncBtn.disabled = true;
-                    syncBtn.innerHTML = 'Up to date';
-                }
             }
         } else {
             if (s.daysBehind === 1) {
@@ -342,16 +417,8 @@ function updateCardStatus(code) {
                 card.classList.add('status-behind-2');
                 syncTime.style.color = 'var(--danger)';
             }
-            
-            if (s.online) {
-                syncBtn.disabled = false;
-                syncBtn.innerHTML = `
-                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-                    Sync Now
-                    <div class="spinner"></div>
-                `;
-            }
         }
+        // Note: Sync button state is now set by updateMatchStatus()
     }
 }
 
@@ -521,6 +588,25 @@ async function refreshSingleStore(code) {
 
 function handleCardClick(event, code, name) {
     if (event.target.closest('button')) return; // Ignore sync button clicks
+    if (event.target.closest('.card-select-checkbox')) return; // Ignore checkbox clicks
+    
+    // In site mode, open the store's web interface via auto-login proxy
+    if (state.siteMode) {
+        const card = document.getElementById(`card-${code}`);
+        const ip = card ? card.dataset.ip : null;
+        if (ip) {
+            window.open(`http://${ip}/INV/login.php`, '_blank');
+        } else {
+            showToast(`No IP found for store ${code}`, 'error');
+        }
+        return;
+    }
+    
+    // In select mode, clicking the card toggles selection
+    if (state.selectMode) {
+        toggleCardSelect(code);
+        return;
+    }
     
     const card = event.currentTarget;
     const rect = card.getBoundingClientRect();
@@ -757,5 +843,68 @@ function updateMatchStatus(code, info) {
     } else {
         el.textContent = 'Not Matching';
         el.className = 'match-status status-mismatch';
+    }
+
+    // Feature 4: Conditional Sync Button — driven by match status
+    const syncBtn = document.getElementById(`btn-sync-${code}`);
+    const s = state.stores[code];
+    if (syncBtn && s) {
+        if (!s.online) {
+            // Offline always shows disabled
+            syncBtn.disabled = true;
+            syncBtn.innerHTML = 'Offline';
+        } else if (isMatched) {
+            // Matched + Online = no sync needed
+            syncBtn.disabled = true;
+            syncBtn.innerHTML = 'Up to date';
+        } else {
+            // Not Matching + Online = show Sync Now
+            syncBtn.disabled = false;
+            syncBtn.innerHTML = `
+                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                Sync Now
+                <div class="spinner"></div>
+            `;
+        }
+    }
+}
+
+// Card Selection Functions
+function toggleCardSelect(code) {
+    const card = document.getElementById(`card-${code}`);
+    const chk = document.getElementById(`chk-${code}`);
+    if (!card || !chk) return;
+
+    if (state.selectedCards.has(code)) {
+        state.selectedCards.delete(code);
+        card.classList.remove('selected');
+        chk.checked = false;
+    } else {
+        state.selectedCards.add(code);
+        card.classList.add('selected');
+        chk.checked = true;
+    }
+    updateSelectedCount();
+}
+
+function clearAllSelections() {
+    state.selectedCards.forEach(code => {
+        const card = document.getElementById(`card-${code}`);
+        const chk = document.getElementById(`chk-${code}`);
+        if (card) card.classList.remove('selected');
+        if (chk) chk.checked = false;
+    });
+    state.selectedCards.clear();
+    updateSelectedCount();
+}
+
+function updateSelectedCount() {
+    const countEl = document.getElementById('selected-count');
+    if (!countEl) return;
+    if (state.selectedCards.size > 0) {
+        countEl.style.display = 'inline-block';
+        countEl.textContent = `${state.selectedCards.size} selected`;
+    } else {
+        countEl.style.display = 'none';
     }
 }

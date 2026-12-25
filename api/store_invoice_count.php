@@ -74,7 +74,10 @@ if ($useCache) {
 // 2. Fetch fresh count from store
 $count = 0;
 $storeAlerts = 0;
+$countManager = 0;
 $lastEntry = null;
+$lastAlert = null;
+$lastManager = null;
 try {
     $storeDb = new PDO(
         "mysql:host={$ip};dbname=inv;charset=utf8",

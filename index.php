@@ -41,6 +41,10 @@ $totalStores = count($links);
             <div class="date-filter-group">
                 <input type="date" id="date-picker" class="date-picker">
                 <button id="btn-apply-filter" class="btn-apply">Apply Filter</button>
+                <button id="btn-refresh-status" class="btn-refresh-status" title="Refresh server status only (no data pull)">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                    <span class="spinner" style="display:none;"></span>
+                </button>
             </div>
             
             <div class="auto-refresh">
@@ -102,6 +106,21 @@ $totalStores = count($links);
         <div class="search-container">
             <input type="text" id="store-search" placeholder="Search by name or code (e.g. SPN)" autocomplete="off">
         </div>
+        <div class="select-mode-toggle">
+            <label class="toggle-switch" title="Toggle card selection mode">
+                <input type="checkbox" id="select-mode-toggle">
+                <span class="toggle-slider"></span>
+            </label>
+            <span class="select-mode-label">Select</span>
+            <span class="selected-count" id="selected-count" style="display:none;">0 selected</span>
+        </div>
+        <div class="select-mode-toggle">
+            <label class="toggle-switch" title="Click a card to open store site">
+                <input type="checkbox" id="site-mode-toggle">
+                <span class="toggle-slider"></span>
+            </label>
+            <span class="select-mode-label">Site</span>
+        </div>
     </div>
 
     <!-- Store Grid -->
@@ -111,7 +130,11 @@ $totalStores = count($links);
             $name = $data[1];
             $region = $data[2];
         ?>
-            <div class="store-card" id="card-<?= $code ?>" data-region="<?= $region ?>" onclick="handleCardClick(event, '<?= $code ?>', '<?= addslashes($name) ?>')">
+            <div class="store-card" id="card-<?= $code ?>" data-region="<?= $region ?>" data-ip="<?= $ip ?>" onclick="handleCardClick(event, '<?= $code ?>', '<?= addslashes($name) ?>')">
+                <div class="card-select-checkbox" onclick="event.stopPropagation(); toggleCardSelect('<?= $code ?>')">
+                    <input type="checkbox" id="chk-<?= $code ?>" tabindex="-1">
+                    <span class="checkmark"></span>
+                </div>
                 <div class="card-body">
                     <div class="card-header">
                         <div class="store-info">
