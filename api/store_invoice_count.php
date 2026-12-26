@@ -15,6 +15,7 @@ $date = isset($_GET['date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date'
     ? $_GET['date']
     : date('Y-m-d');
 $useCache = isset($_GET['use_cache']) && $_GET['use_cache'] === 'true';
+$skipStore = isset($_GET['skip_store']) && $_GET['skip_store'] === '1';
 $skipCentral = isset($_GET['skip_central']) && $_GET['skip_central'] === '1';
 
 if (!isset($links[$storeCode])) {
@@ -142,6 +143,7 @@ $lastAlert = null;
 $lastManager = null;
 $lastSync = null;
 
+if (!$skipStore) {
 try {
     $storeDb = new PDO(
         "mysql:host={$ip};dbname=inv;charset=utf8",
@@ -200,6 +202,9 @@ try {
 } catch (PDOException $e) {
     $result['error'] = 'Store connection failed';
     $countManager = 0;
+}
+} else {
+    $result['error'] = 'Store offline';
 }
 
 // 3. Central counts: either use pre-fetched values, leave pending (when skip_central=1 without cc), or query Server 17 (READ ONLY)

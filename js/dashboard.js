@@ -73,12 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const codes = Array.from(state.selectedCards);
                 showToast(`Filtering ${codes.length} selected store(s)...`, 'success');
                 await fetchStatus(true);
-                resetStoreMetrics(codes);
-                // Run store fetches immediately AND central counts in parallel (never block cards!)
-                await Promise.all([
-                    fetchLiveStores(codes),
-                    fetchAndApplyCentralCounts(codes, true)
-                ]);
+                await fetchLiveStores(codes);
             } else {
                 await fetchAllData(false); // Force fresh fetch for all
             }
@@ -262,35 +257,16 @@ async function fetchAllData(useCache) {
         // Only fetch live for stores that had no cached row for this date
         const missing = bulkResult && bulkResult.missing ? bulkResult.missing : [];
         if (missing.length > 0) {
-            // Run store fetches immediately AND central counts in parallel so cards populate right away!
-            await Promise.all([
-                fetchLiveStores(missing),
-                fetchAndApplyCentralCounts(missing, false)
-            ]);
+            await fetchLiveStores(missing);
         }
         return;
     }
 
-    // Live Apply Filter path: fresh parallel ping first, then store fetches + central counts IN PARALLEL
+    // Live Apply Filter path: fresh parallel ping first, then fetch each store + its central counts together
     await fetchStatus(true);
     const allCodes = Object.keys(state.stores);
-    resetStoreMetrics(allCodes);
-    await Promise.all([
-        fetchLiveStores(allCodes),
-        fetchAndApplyCentralCounts(allCodes, true)
-    ]);
+    await fetchLiveStores(allCodes);
     hideLoadingOverlay();
-}
-
-function resetStoreMetrics(storeCodes) {
-    storeCodes.forEach(code => {
-        if (state.stores[code]) {
-            state.stores[code]._lastInfo = {};
-            state.stores[code].central_count = null;
-            state.stores[code].central_alerts = null;
-            state.stores[code].central_manager = null;
-        }
-    });
 }
 
 async function fetchStatus(forceFresh = false) {
@@ -472,28 +448,12 @@ async function fetchLiveStores(storeCodes) {
         if (el) el.classList.add('skeleton');
     });
 
-    // Controlled concurrency (8 workers) keeps Server 20 responsive across ~8 concurrent users
+    // Controlled concurrency (8 workers) fetches store + central together per card and updates immediately
     await runWithConcurrency(storeCodes, 8, async (code) => {
-        // If store was just verified offline, skip waiting for a remote PDO timeout
-        if (state.stores[code] && state.stores[code].online === false) {
-            applyStoreData(code, {
-                count: 0,
-                store_alerts: 0,
-                count_manager: 0,
-                last_entry: null,
-                last_alert: null,
-                last_manager: null,
-                last_sync: state.stores[code].lastSync || null,
-                is_behind: true,
-                days_behind: 999,
-                is_ahead: false
-            });
-            return;
-        }
-
         try {
+            const offlineParam = (state.stores[code] && state.stores[code].online === false) ? '&skip_store=1' : '';
             const response = await fetch(
-                `api/store_invoice_count.php?store_code=${code}&date=${state.date}&skip_central=1&_t=${Date.now()}`
+                `api/store_invoice_count.php?store_code=${code}&date=${state.date}${offlineParam}&_t=${Date.now()}`
             );
             const data = await response.json();
             const info = data[code];
