@@ -3,6 +3,9 @@
 error_reporting(0);
 ini_set('display_errors', 0);
 require_once __DIR__ . '/../connection.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 require_once __DIR__ . '/../sync/links.php';
 
 header('Content-Type: application/json');
@@ -54,9 +57,11 @@ try {
         }
     }
     
-    // Check if we have records explicitly for the selected date at the store
-    $stmt = $storeDb->prepare("SELECT 1 FROM invoices WHERE DATE(entry_time) = ? LIMIT 1");
-    $stmt->execute([$date]);
+    // Check if we have records explicitly for the selected date at the store (range query for index usage)
+    $dateStart = $date . ' 00:00:00';
+    $dateEnd = date('Y-m-d 00:00:00', strtotime($date . ' +1 day'));
+    $stmt = $storeDb->prepare("SELECT 1 FROM invoices WHERE entry_time >= ? AND entry_time < ? LIMIT 1");
+    $stmt->execute([$dateStart, $dateEnd]);
     if ($stmt->fetch()) {
         $result['is_behind'] = false;
         $result['days_behind'] = 0;

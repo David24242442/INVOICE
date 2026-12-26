@@ -28,7 +28,7 @@
 /* Dark Mode */
 [data-theme="dark"] {
     --bg-color: #0f0f1a;
-    --card-bg: rgba(30, 30, 46, 0.7);
+    --card-bg: #1b1b2c;
     --card-border: rgba(255, 255, 255, 0.1);
     --text-primary: #f8f9fa;
     --text-secondary: #a0a0b0;
@@ -352,18 +352,17 @@ body {
 
 .store-card {
     background: var(--card-bg);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--card-border);
     border-radius: 16px;
     padding: 0;
     display: flex;
     flex-direction: column;
     box-shadow: var(--shadow);
-    transition: transform 0.3s ease, box-shadow 0.3s ease, border-color 0.3s ease;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
     position: relative;
     overflow: hidden;
     cursor: pointer;
+    contain: layout style;
 }
 
 .store-card:hover {
@@ -416,20 +415,57 @@ body {
 
 /* Card Body */
 .card-body {
-    padding: 18px 20px 0 20px;
+    padding: 12px 18px 0 18px;
+}
+
+.card-top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--card-border);
+    transition: padding-left 0.2s ease;
+}
+
+.store-grid.select-mode .card-top-bar {
+    padding-left: 28px;
+}
+
+.store-ip-badge {
+    display: inline-flex;
+    align-items: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    color: var(--text-secondary);
+    background: rgba(99, 102, 241, 0.08);
+    border: 1px solid var(--card-border);
+    padding: 2px 8px;
+    border-radius: 6px;
+    user-select: text;
+}
+
+[data-theme="dark"] .store-ip-badge {
+    color: #c7d2fe;
+    background: rgba(99, 102, 241, 0.14);
 }
 
 .card-header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 16px;
+    align-items: center;
+    margin-bottom: 14px;
 }
 
 .store-info {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
+    min-width: 0;
+    width: 100%;
 }
 
 .store-badge {
@@ -473,7 +509,8 @@ body {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 160px;
+    flex: 1;
+    min-width: 0;
 }
 
 /* Status Dot Animation */

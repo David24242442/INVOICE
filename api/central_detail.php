@@ -1,6 +1,9 @@
 <?php
 // api/central_detail.php - Get detailed invoice list from Central Server 17 cache (local erpdata)
 require_once __DIR__ . '/../connection.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 require_once __DIR__ . '/../sync/links.php';
 
 header('Content-Type: application/json');
@@ -40,26 +43,29 @@ try {
         ]
     );
 
+    $dateStart = $date . ' 00:00:00';
+    $dateEnd = date('Y-m-d 00:00:00', strtotime($date . ' +1 day'));
+
     // Fetch Recent Invoices
     $stmt = $centralDb->prepare("
         SELECT invno, MAX(amt) as amt, MAX(invdate) as invdate, MAX(entry_time) as entry_time, MAX(tillno) as tillno, MAX(cashier) as cashier, MAX(device_info) as device_info 
         FROM invoices 
-        WHERE store_code = ? AND DATE(entry_time) = ? 
+        WHERE store_code = ? AND entry_time >= ? AND entry_time < ? 
         GROUP BY invno
         ORDER BY MAX(entry_time) DESC
         LIMIT 100
     ");
-    $stmt->execute([$storeCode, $date]);
+    $stmt->execute([$storeCode, $dateStart, $dateEnd]);
     $results['invoices'] = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // Fetch Total Invoices Count
-    $stmtCount = $centralDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices WHERE store_code = ? AND DATE(entry_time) = ?");
-    $stmtCount->execute([$storeCode, $date]);
+    $stmtCount = $centralDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices WHERE store_code = ? AND entry_time >= ? AND entry_time < ?");
+    $stmtCount->execute([$storeCode, $dateStart, $dateEnd]);
     $results['total_count'] = (int)$stmtCount->fetchColumn();
 
     // Fetch Handed Over Count
-    $stmtCountM = $centralDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices_manager WHERE store_code = ? AND DATE(entry_time) = ?");
-    $stmtCountM->execute([$storeCode, $date]);
+    $stmtCountM = $centralDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices_manager WHERE store_code = ? AND entry_time >= ? AND entry_time < ?");
+    $stmtCountM->execute([$storeCode, $dateStart, $dateEnd]);
     $results['handover'] = (int)$stmtCountM->fetchColumn();
 
 } catch (PDOException $e) {

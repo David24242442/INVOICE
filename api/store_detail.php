@@ -1,6 +1,9 @@
 <?php
 // api/store_detail.php - Get detailed invoice list for a store
 require_once __DIR__ . '/../connection.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 require_once __DIR__ . '/../sync/links.php';
 
 header('Content-Type: application/json');
@@ -41,35 +44,38 @@ try {
         ]
     );
     
+    $dateStart = $date . ' 00:00:00';
+    $dateEnd = date('Y-m-d 00:00:00', strtotime($date . ' +1 day'));
+
     // 1. Fetch invoices directly from the store (READ ONLY, grouped to avoid duplicates)
     $stmt = $storeDb->prepare("
         SELECT invno, MAX(amt) as amt, MAX(invdate) as invdate, MAX(entry_time) as entry_time, MAX(tillno) as tillno, MAX(cashier) as cashier, MAX(device_info) as device_info 
         FROM invoices 
-        WHERE DATE(entry_time) = ? 
+        WHERE entry_time >= ? AND entry_time < ? 
         GROUP BY invno
         ORDER BY MAX(entry_time) DESC
         LIMIT 100
     ");
-    $stmt->execute([$date]);
+    $stmt->execute([$dateStart, $dateEnd]);
     $results['invoices'] = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     // 2. Fetch Counts for metrics (DISTINCT to avoid duplicates)
-    $stmtCount = $storeDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices WHERE DATE(entry_time) = ?");
-    $stmtCount->execute([$date]);
+    $stmtCount = $storeDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices WHERE entry_time >= ? AND entry_time < ?");
+    $stmtCount->execute([$dateStart, $dateEnd]);
     $results['count_invoices'] = (int)$stmtCount->fetchColumn();
     
-    $stmtCountM = $storeDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices_manager WHERE DATE(entry_time) = ?");
-    $stmtCountM->execute([$date]);
+    $stmtCountM = $storeDb->prepare("SELECT COUNT(DISTINCT invno) FROM invoices_manager WHERE entry_time >= ? AND entry_time < ?");
+    $stmtCountM->execute([$dateStart, $dateEnd]);
     $results['count_manager'] = (int)$stmtCountM->fetchColumn();
     
     // Total Invoices Amount (Summing distinct invoices)
-    $stmtAmt = $storeDb->prepare("SELECT SUM(amt) FROM (SELECT DISTINCT invno, amt FROM invoices WHERE DATE(entry_time) = ?) as unique_inv");
-    $stmtAmt->execute([$date]);
+    $stmtAmt = $storeDb->prepare("SELECT SUM(amt) FROM (SELECT DISTINCT invno, amt FROM invoices WHERE entry_time >= ? AND entry_time < ?) as unique_inv");
+    $stmtAmt->execute([$dateStart, $dateEnd]);
     $results['total_amt'] = (float)$stmtAmt->fetchColumn();
     
     // Total number of alerts
-    $stmtAlerts = $storeDb->prepare("SELECT COUNT(*) FROM alerts WHERE DATE(a_entrytime) = ?");
-    $stmtAlerts->execute([$date]);
+    $stmtAlerts = $storeDb->prepare("SELECT COUNT(*) FROM alerts WHERE a_entrytime >= ? AND a_entrytime < ?");
+    $stmtAlerts->execute([$dateStart, $dateEnd]);
     $results['count_alerts'] = (int)$stmtAlerts->fetchColumn();
     
 } catch (PDOException $e) {

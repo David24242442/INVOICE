@@ -72,11 +72,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (state.selectedCards.size > 0) {
                 const codes = Array.from(state.selectedCards);
                 showToast(`Filtering ${codes.length} selected store(s)...`, 'success');
-                await fetchStatus(); // Always refresh status for all
-                await Promise.all([
-                    fetchCountsForStores(codes, false),
-                    fetchSyncStatusForStores(codes, false)
+                const [, centralMap] = await Promise.all([
+                    fetchStatus(true),
+                    fetchCentralCounts(true)
                 ]);
+                await fetchLiveStores(codes, centralMap);
             } else {
                 await fetchAllData(false); // Force fresh fetch for all
             }
@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const btn = document.getElementById('btn-refresh-status');
         btn.classList.add('refreshing');
         try {
-            await fetchStatus();
+            await fetchStatus(true);
             showToast('Server status refreshed', 'success');
         } catch (error) {
             showToast('Failed to refresh status', 'error');
@@ -211,32 +211,76 @@ function updateCountdownDisplay() {
     document.getElementById('countdown').textContent = formatted;
 }
 
-// Fetch Data
-async function fetchAllData(useCache) {
-    // 1. Get Server Status (MUST await this so state.stores is populated)
-    await fetchStatus();
-    
-    // 2. Get Invoice Counts and Sync Status concurrently
-    await Promise.all([
-        fetchCounts(useCache),
-        fetchSyncStatus(useCache)
-    ]);
-    
-    // Hide Loading Overlay after initial load
+// Concurrency-limited worker pool so 8 users don't flood Apache/XAMPP with 68x8 simultaneous requests
+async function runWithConcurrency(items, concurrency, workerFn) {
+    let index = 0;
+    const workers = [];
+    const limit = Math.min(concurrency, items.length);
+    for (let i = 0; i < limit; i++) {
+        workers.push((async () => {
+            while (index < items.length) {
+                const current = items[index++];
+                await workerFn(current);
+            }
+        })());
+    }
+    await Promise.all(workers);
+}
+
+function hideLoadingOverlay() {
     const overlay = document.getElementById('loading-overlay');
-    if (overlay) {
+    if (overlay && overlay.style.display !== 'none') {
         overlay.style.opacity = '0';
         overlay.style.transform = 'translateY(20px)';
         setTimeout(() => {
             overlay.style.visibility = 'hidden';
             overlay.style.display = 'none';
-        }, 400);
+        }, 300);
     }
 }
 
-async function fetchStatus() {
+// Fetch Data
+async function fetchAllData(useCache) {
+    if (useCache) {
+        // Fast path: 1 status call (shared 20s cache or 1.5s parallel probe) + 1 bulk cache call simultaneously
+        const [, bulkResult] = await Promise.all([
+            fetchStatus(false),
+            fetchBulkCache()
+        ]);
+
+        // Re-apply sync button states now that both online status and cached match status are ready
+        for (const code of Object.keys(state.stores)) {
+            if (state.stores[code]._lastInfo) {
+                updateMatchStatus(code, state.stores[code]._lastInfo);
+            }
+        }
+        recountSyncTotals();
+        hideLoadingOverlay();
+
+        // Only fetch live for stores that had no cached row for this date
+        const missing = bulkResult && bulkResult.missing ? bulkResult.missing : [];
+        if (missing.length > 0) {
+            const centralMap = await fetchCentralCounts(false);
+            await fetchLiveStores(missing, centralMap);
+        }
+        return;
+    }
+
+    // Live Apply Filter path: fresh parallel ping + 1 bulk Central DB query simultaneously
+    const [, centralMap] = await Promise.all([
+        fetchStatus(true),
+        fetchCentralCounts(true)
+    ]);
+
+    const allCodes = Object.keys(state.stores);
+    await fetchLiveStores(allCodes, centralMap);
+    hideLoadingOverlay();
+}
+
+async function fetchStatus(forceFresh = false) {
     try {
-        const response = await fetch(`api/server_status.php`);
+        const url = forceFresh ? `api/server_status.php?fresh=1&_t=${Date.now()}` : `api/server_status.php`;
+        const response = await fetch(url);
         const data = await response.json();
         
         let onlineCount = 0;
@@ -260,102 +304,91 @@ async function fetchStatus() {
     }
 }
 
-async function fetchCounts(useCache) {
-    return fetchCountsForStores(Object.keys(state.stores), useCache);
-}
-
-async function fetchCountsForStores(storeCodes, useCache) {
-    // Show skeletons for target stores
-    storeCodes.forEach(code => {
-        const el = document.getElementById(`count-${code}`);
-        if (el) el.classList.add('skeleton');
-    });
-    
-    const promises = storeCodes.map(async (code) => {
-        try {
-            const cacheParam = useCache ? '&use_cache=true' : `&_t=${Date.now()}`;
-            const response = await fetch(`api/store_invoice_count.php?store_code=${code}&date=${state.date}${cacheParam}`);
-            const data = await response.json();
-            
-            const info = data[code];
-            if (info) {
-                state.stores[code].count = info.count;
-                state.stores[code].central_count = info.central_count;
-                state.stores[code].store_alerts = info.store_alerts;
-                state.stores[code].central_alerts = info.central_alerts;
-                
-                const countEl = document.getElementById(`count-${code}`);
-                if (countEl) {
-                    const localText = info.count !== null ? info.count : '-';
-                    const centralText = info.central_count !== null ? info.central_count : '-';
-                    countEl.innerHTML = `<span class="inv-local">${localText}</span><span class="inv-divider">/</span><span class="inv-central">${centralText}</span>`;
-                    countEl.classList.remove('skeleton');
-                }
-                
-                const alertsEl = document.getElementById(`alerts-${code}`);
-                if (alertsEl) {
-                    const localAlert = info.store_alerts !== null ? info.store_alerts : '-';
-                    const centralAlert = info.central_alerts !== null ? info.central_alerts : '-';
-                    alertsEl.innerHTML = `<span class="alert-store">${localAlert}</span><span class="inv-divider">/</span><span class="alert-central">${centralAlert}</span>`;
-                    alertsEl.classList.remove('skeleton');
-                }
-                
-                const handoverEl = document.getElementById(`handover-${code}`);
-                if (handoverEl) {
-                    const storeManager = info.count_manager !== null ? info.count_manager : '-';
-                    const centralManager = info.central_manager !== null ? info.central_manager : '-';
-                    handoverEl.innerHTML = `<span class="inv-local">${storeManager}</span><span class="inv-divider">/</span><span class="inv-central">${centralManager}</span>`;
-                    handoverEl.classList.remove('skeleton');
-                }
-                
-                // Update departmental sync times (Full Datetime)
-                updateMiniSyncTime(code, 'inv', info.last_entry);
-                updateMiniSyncTime(code, 'alert', info.last_alert);
-                updateMiniSyncTime(code, 'mgr', info.last_manager);
-
-                // Update Match Status (Strict) — also controls Sync button
-                updateMatchStatus(code, info);
+async function fetchBulkCache() {
+    try {
+        const response = await fetch(`api/bulk_cache.php?date=${state.date}&_t=${Date.now()}`);
+        const data = await response.json();
+        if (data && data.stores) {
+            for (const [code, info] of Object.entries(data.stores)) {
+                applyStoreData(code, info);
             }
-        } catch (e) {
-            const countEl = document.getElementById(`count-${code}`);
-            if (countEl) countEl.classList.remove('skeleton');
         }
-    });
-    
-    await Promise.all(promises);
+        return data;
+    } catch (e) {
+        console.error('Error fetching bulk cache:', e);
+        return { stores: {}, missing: Object.keys(state.stores) };
+    }
 }
 
-async function fetchSyncStatus(useCache) {
-    return fetchSyncStatusForStores(Object.keys(state.stores), useCache);
+async function fetchCentralCounts(force = false) {
+    try {
+        const forceParam = force ? '&force=1' : '';
+        const response = await fetch(`api/central_counts.php?date=${state.date}${forceParam}&_t=${Date.now()}`);
+        const data = await response.json();
+        return (data && !data.error && data.counts) ? data.counts : {};
+    } catch (e) {
+        console.error('Error fetching bulk central counts:', e);
+        return {};
+    }
 }
 
-async function fetchSyncStatusForStores(storeCodes, useCache) {
-    const promises = storeCodes.map(async (code) => {
-        try {
-            const cacheParam = useCache ? '&use_cache=true' : `&_t=${Date.now()}`;
-            const response = await fetch(`api/store_sync_status.php?store_code=${code}&date=${state.date}${cacheParam}`);
-            const data = await response.json();
-            
-            const info = data[code];
-            if (info) {
-                state.stores[code].lastSync = info.last_sync;
-                state.stores[code].isBehind = info.is_behind;
-                state.stores[code].daysBehind = info.days_behind;
-                state.stores[code].isAhead = info.is_ahead;
-                updateCardStatus(code);
-            }
-        } catch (e) {
-            // Ignore individual store failures
-        }
-    });
-    
-    await Promise.all(promises);
-    
-    // Recount totals after all parallel requests finish
+function applyStoreData(code, info) {
+    if (!info) return;
+    if (!state.stores[code]) state.stores[code] = {};
+
+    state.stores[code].count = info.count;
+    state.stores[code].central_count = info.central_count;
+    state.stores[code].store_alerts = info.store_alerts;
+    state.stores[code].central_alerts = info.central_alerts;
+    state.stores[code]._lastInfo = info;
+
+    const countEl = document.getElementById(`count-${code}`);
+    if (countEl) {
+        const localText = info.count !== null && info.count !== undefined ? info.count : '-';
+        const centralText = info.central_count !== null && info.central_count !== undefined ? info.central_count : '-';
+        countEl.innerHTML = `<span class="inv-local">${localText}</span><span class="inv-divider">/</span><span class="inv-central">${centralText}</span>`;
+        countEl.classList.remove('skeleton');
+    }
+
+    const alertsEl = document.getElementById(`alerts-${code}`);
+    if (alertsEl) {
+        const localAlert = info.store_alerts !== null && info.store_alerts !== undefined ? info.store_alerts : '-';
+        const centralAlert = info.central_alerts !== null && info.central_alerts !== undefined ? info.central_alerts : '-';
+        alertsEl.innerHTML = `<span class="alert-store">${localAlert}</span><span class="inv-divider">/</span><span class="alert-central">${centralAlert}</span>`;
+        alertsEl.classList.remove('skeleton');
+    }
+
+    const handoverEl = document.getElementById(`handover-${code}`);
+    if (handoverEl) {
+        const storeManager = info.count_manager !== null && info.count_manager !== undefined ? info.count_manager : '-';
+        const centralManager = info.central_manager !== null && info.central_manager !== undefined ? info.central_manager : '-';
+        handoverEl.innerHTML = `<span class="inv-local">${storeManager}</span><span class="inv-divider">/</span><span class="inv-central">${centralManager}</span>`;
+        handoverEl.classList.remove('skeleton');
+    }
+
+    // Update departmental sync times
+    updateMiniSyncTime(code, 'inv', info.last_entry);
+    updateMiniSyncTime(code, 'alert', info.last_alert);
+    updateMiniSyncTime(code, 'mgr', info.last_manager);
+
+    // Update sync status if included
+    if (info.last_sync !== undefined) {
+        state.stores[code].lastSync = info.last_sync;
+        state.stores[code].isBehind = info.is_behind;
+        state.stores[code].daysBehind = info.days_behind;
+        state.stores[code].isAhead = info.is_ahead;
+        updateCardStatus(code);
+    }
+
+    // Update Match Status & Sync button
+    updateMatchStatus(code, info);
+}
+
+function recountSyncTotals() {
     let currentCount = 0;
     let behindCount = 0;
     let aheadCount = 0;
-    
+
     for (const code of Object.keys(state.stores)) {
         const s = state.stores[code];
         if (s.lastSync !== undefined) {
@@ -364,10 +397,70 @@ async function fetchSyncStatusForStores(storeCodes, useCache) {
             else currentCount++;
         }
     }
-    
+
     document.getElementById('val-synced').textContent = currentCount;
     document.getElementById('val-behind').textContent = behindCount;
     document.getElementById('val-ahead').textContent = aheadCount;
+}
+
+async function fetchLiveStores(storeCodes, centralMap = {}) {
+    // Show skeletons on target stores
+    storeCodes.forEach(code => {
+        const el = document.getElementById(`count-${code}`);
+        if (el) el.classList.add('skeleton');
+    });
+
+    const hasCentralMap = centralMap && Object.keys(centralMap).length > 0;
+
+    // Controlled concurrency (8 workers) keeps Server 20 responsive across ~8 concurrent users
+    await runWithConcurrency(storeCodes, 8, async (code) => {
+        const cInfo = centralMap[code] || { central_count: 0, central_alerts: 0, central_manager: 0 };
+
+        // If store was just verified offline, skip waiting for a remote PDO timeout
+        if (state.stores[code] && state.stores[code].online === false) {
+            applyStoreData(code, {
+                count: 0,
+                central_count: cInfo.central_count,
+                store_alerts: 0,
+                central_alerts: cInfo.central_alerts,
+                count_manager: 0,
+                central_manager: cInfo.central_manager,
+                last_entry: null,
+                last_alert: null,
+                last_manager: null,
+                last_sync: state.stores[code].lastSync || null,
+                is_behind: true,
+                days_behind: 999,
+                is_ahead: false
+            });
+            return;
+        }
+
+        try {
+            const centralParams = hasCentralMap
+                ? `&skip_central=1&cc=${cInfo.central_count}&ca=${cInfo.central_alerts}&cm=${cInfo.central_manager}`
+                : '';
+            const response = await fetch(
+                `api/store_invoice_count.php?store_code=${code}&date=${state.date}${centralParams}&_t=${Date.now()}`
+            );
+            const data = await response.json();
+            const info = data[code];
+            if (info) {
+                applyStoreData(code, info);
+            } else {
+                const countEl = document.getElementById(`count-${code}`);
+                if (countEl) countEl.classList.remove('skeleton');
+            }
+        } catch (e) {
+            const countEl = document.getElementById(`count-${code}`);
+            if (countEl) countEl.classList.remove('skeleton');
+        }
+    });
+
+    recountSyncTotals();
+    if (state.currentFilter !== 'all') {
+        filterStores();
+    }
 }
 
 // Update UI
@@ -477,11 +570,10 @@ function filterStores() {
             show = card.dataset.region === filter;
         }
         
-        // 2. Check Search Filter
+        // 2. Check Search Filter (uses pre-cached code + name + IP)
         if (show && searchTerm) {
-            const cardText = card.textContent.toLowerCase();
-            const cardId = code.toLowerCase();
-            if (!cardText.includes(searchTerm) && !cardId.includes(searchTerm)) {
+            const searchable = card.dataset.search || card.textContent.toLowerCase();
+            if (!searchable.includes(searchTerm)) {
                 show = false;
             }
         }
@@ -523,62 +615,17 @@ function triggerSync(event, code, name) {
     });
 }
 
-// Refresh data for a single store card after sync
+// Refresh data for a single store card after sync (1 combined request)
 async function refreshSingleStore(code) {
     try {
-        // Fetch fresh invoice counts for this store only
         const countRes = await fetch(`api/store_invoice_count.php?store_code=${code}&date=${state.date}&_t=${Date.now()}`);
         const countData = await countRes.json();
         const info = countData[code];
         
         if (info) {
-            const countEl = document.getElementById(`count-${code}`);
-            if (countEl) {
-                const localText = info.count !== null ? info.count : '-';
-                const centralText = info.central_count !== null ? info.central_count : '-';
-                countEl.innerHTML = `<span class="inv-local">${localText}</span><span class="inv-divider">/</span><span class="inv-central">${centralText}</span>`;
-            }
-            
-            const alertsEl = document.getElementById(`alerts-${code}`);
-            if (alertsEl) {
-                const localAlert = info.store_alerts !== null ? info.store_alerts : '-';
-                const centralAlert = info.central_alerts !== null ? info.central_alerts : '-';
-                alertsEl.innerHTML = `<span class="alert-store">${localAlert}</span><span class="inv-divider">/</span><span class="alert-central">${centralAlert}</span>`;
-            }
-            
-            const handoverEl = document.getElementById(`handover-${code}`);
-            if (handoverEl) {
-                const storeManager = info.count_manager !== null ? info.count_manager : '-';
-                const centralManager = info.central_manager !== null ? info.central_manager : '-';
-                handoverEl.innerHTML = `<span class="inv-local">${storeManager}</span><span class="inv-divider">/</span><span class="inv-central">${centralManager}</span>`;
-            }
-
-            // Update mini sync times for all departments
-            updateMiniSyncTime(code, 'inv', info.last_entry);
-            updateMiniSyncTime(code, 'alert', info.last_alert);
-            updateMiniSyncTime(code, 'mgr', info.last_manager);
-
-            // Update Match Status
-            updateMatchStatus(code, info);
+            applyStoreData(code, info);
+            recountSyncTotals();
         }
-        
-        // Fetch fresh sync status for this store only
-        const syncRes = await fetch(`api/store_sync_status.php?store_code=${code}&date=${state.date}&_t=${Date.now()}`);
-        const syncData = await syncRes.json();
-        
-        if (syncData.last_sync) {
-            const syncTimeEl = document.getElementById(`sync-time-${code}`);
-            if (syncTimeEl) syncTimeEl.textContent = syncData.last_sync;
-            
-            state.stores[code].syncStatus = syncData.is_behind ? 'behind' : 
-                                             syncData.is_ahead ? 'ahead' : 'current';
-            updateCardStatus(code);
-        }
-        
-        // Re-enable the sync button
-        const btn = document.getElementById(`btn-sync-${code}`);
-        if (btn) btn.disabled = false;
-        
     } catch (e) {
         console.error(`Error refreshing store ${code}:`, e);
         const btn = document.getElementById(`btn-sync-${code}`);

@@ -17,7 +17,7 @@ $totalStores = count($links);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Melcom POS Invoice Monitor</title>
     <link rel="icon" type="image/png" href="img/logo_circle.png?v=2">
-    <link rel="stylesheet" href="css/dashboard.css">
+    <link rel="stylesheet" href="css/dashboard.css?v=3">
 </head>
 <body>
 
@@ -104,7 +104,7 @@ $totalStores = count($links);
             <button class="tab-btn" data-filter="status-not-matched" style="color: #f87171; border: 1px solid rgba(248, 113, 113, 0.3);">Not Matched</button>
         </div>
         <div class="search-container">
-            <input type="text" id="store-search" placeholder="Search by name or code (e.g. SPN)" autocomplete="off">
+            <input type="text" id="store-search" placeholder="Search by name, code, or IP (e.g. SPN, 4.6)" autocomplete="off">
         </div>
         <div class="select-mode-toggle">
             <label class="toggle-switch" title="Toggle card selection mode">
@@ -129,21 +129,25 @@ $totalStores = count($links);
             $ip = $data[0];
             $name = $data[1];
             $region = $data[2];
+            $searchText = strtolower($code . ' ' . $name . ' ' . $ip);
         ?>
-            <div class="store-card" id="card-<?= $code ?>" data-region="<?= $region ?>" data-ip="<?= $ip ?>" onclick="handleCardClick(event, '<?= $code ?>', '<?= addslashes($name) ?>')">
+            <div class="store-card" id="card-<?= $code ?>" data-region="<?= $region ?>" data-ip="<?= htmlspecialchars($ip) ?>" data-search="<?= htmlspecialchars($searchText) ?>" onclick="handleCardClick(event, '<?= $code ?>', '<?= addslashes($name) ?>')">
                 <div class="card-select-checkbox" onclick="event.stopPropagation(); toggleCardSelect('<?= $code ?>')">
                     <input type="checkbox" id="chk-<?= $code ?>" tabindex="-1">
                     <span class="checkmark"></span>
                 </div>
                 <div class="card-body">
-                    <div class="card-header">
-                        <div class="store-info">
-                            <span class="store-badge"><?= $code ?></span>
-                            <div class="store-name" title="<?= $name ?>"><?= $name ?></div>
-                        </div>
+                    <div class="card-top-bar">
+                        <span class="store-ip-badge" title="Store Server IP: <?= htmlspecialchars($ip) ?>"><?= htmlspecialchars($ip) ?></span>
                         <div class="status-indicator">
                             <span class="dot loading" id="dot-<?= $code ?>"></span>
                             <span id="status-text-<?= $code ?>">...</span>
+                        </div>
+                    </div>
+                    <div class="card-header">
+                        <div class="store-info">
+                            <span class="store-badge"><?= $code ?></span>
+                            <div class="store-name" title="<?= htmlspecialchars($name) ?>"><?= htmlspecialchars($name) ?></div>
                         </div>
                     </div>
 
@@ -307,6 +311,6 @@ $totalStores = count($links);
     <!-- Toast Notifications Container -->
     <div class="toast-container" id="toast-container"></div>
 
-    <script src="js/dashboard.js"></script>
+    <script src="js/dashboard.js?v=3"></script>
 </body>
 </html>
