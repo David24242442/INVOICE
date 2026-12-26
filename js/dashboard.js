@@ -441,6 +441,26 @@ function recountSyncTotals() {
     document.getElementById('val-ahead').textContent = aheadCount;
 }
 
+async function fetchStoreWithRetry(url, maxRetries = 2) {
+    let lastError;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            return await response.json();
+        } catch (err) {
+            lastError = err;
+            if (attempt < maxRetries) {
+                const delayMs = attempt === 0 ? 600 : 1500;
+                await new Promise(resolve => setTimeout(resolve, delayMs));
+            }
+        }
+    }
+    throw lastError;
+}
+
 async function fetchLiveStores(storeCodes) {
     // Show skeletons on target stores
     storeCodes.forEach(code => {
@@ -448,14 +468,12 @@ async function fetchLiveStores(storeCodes) {
         if (el) el.classList.add('skeleton');
     });
 
-    // Controlled concurrency (8 workers) fetches store + central together per card and updates immediately
-    await runWithConcurrency(storeCodes, 8, async (code) => {
+    // Controlled concurrency (5 workers) keeps Server 20/17 stable under ~8 users and auto-retries transient drops
+    await runWithConcurrency(storeCodes, 5, async (code) => {
         try {
             const offlineParam = (state.stores[code] && state.stores[code].online === false) ? '&skip_store=1' : '';
-            const response = await fetch(
-                `api/store_invoice_count.php?store_code=${code}&date=${state.date}${offlineParam}&_t=${Date.now()}`
-            );
-            const data = await response.json();
+            const url = `api/store_invoice_count.php?store_code=${code}&date=${state.date}${offlineParam}&_t=${Date.now()}`;
+            const data = await fetchStoreWithRetry(url, 2);
             const info = data[code];
             if (info) {
                 applyStoreData(code, info);
@@ -464,6 +482,7 @@ async function fetchLiveStores(storeCodes) {
                 if (countEl) countEl.classList.remove('skeleton');
             }
         } catch (e) {
+            console.error(`Failed to fetch store ${code} after retries:`, e);
             const countEl = document.getElementById(`count-${code}`);
             if (countEl) countEl.classList.remove('skeleton');
         }
