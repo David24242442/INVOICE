@@ -1,6 +1,9 @@
 <?php
 // api/trigger_sync.php - Manual sync trigger
 require_once __DIR__ . '/../connection.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../sync/links.php';
 

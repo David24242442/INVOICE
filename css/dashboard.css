@@ -1028,6 +1028,43 @@ tr:hover td {
 }
 
 /* ============================================
+   SYNC ALL BUTTON
+   ============================================ */
+.btn-sync-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 16px;
+    border: none;
+    border-radius: 20px;
+    background: var(--accent);
+    color: white;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+}
+
+.btn-sync-all:hover:not(:disabled) {
+    background: var(--accent-hover);
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(99, 102, 241, 0.4);
+}
+
+.btn-sync-all:disabled {
+    opacity: 0.75;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.btn-sync-all.syncing svg {
+    animation: spin-card 0.9s linear infinite;
+}
+
+/* ============================================
    SELECT MODE TOGGLE
    ============================================ */
 .select-mode-toggle {

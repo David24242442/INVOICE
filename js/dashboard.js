@@ -154,6 +154,12 @@ document.addEventListener('DOMContentLoaded', () => {
             filterStores();
         });
     }
+
+    // Sync All button — triggers sync for every store currently showing an active Sync Now button
+    const syncAllBtn = document.getElementById('btn-sync-all');
+    if (syncAllBtn) {
+        syncAllBtn.addEventListener('click', triggerSyncAll);
+    }
     
     // Auto refresh toggle
     const refreshToggle = document.getElementById('auto-refresh-toggle');
@@ -613,37 +619,105 @@ function filterStores() {
     });
 }
 
+// Trigger sync for a single store (reusable by both individual card button and Sync All)
+async function syncSingleStore(code) {
+    const btn = document.getElementById(`btn-sync-${code}`);
+    if (btn) {
+        btn.classList.add('syncing');
+        btn.disabled = true;
+    }
+
+    try {
+        const res = await fetch('api/trigger_sync.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ store_code: code })
+        });
+        const data = await res.json();
+        if (btn) btn.classList.remove('syncing');
+
+        if (data.success) {
+            await refreshSingleStore(code);
+            return { success: true, data };
+        } else {
+            if (btn) btn.disabled = false;
+            return { success: false, error: data.error || data.message || 'Sync failed' };
+        }
+    } catch (err) {
+        if (btn) {
+            btn.classList.remove('syncing');
+            btn.disabled = false;
+        }
+        return { success: false, error: 'Network error during sync' };
+    }
+}
+
 // Actions
 function triggerSync(event, code, name) {
     event.stopPropagation(); // Prevent opening modal
-    
-    const btn = document.getElementById(`btn-sync-${code}`);
-    btn.classList.add('syncing');
-    btn.disabled = true;
-    
-    fetch('api/trigger_sync.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ store_code: code })
-    })
-    .then(res => res.json())
-    .then(data => {
-        btn.classList.remove('syncing');
-        
-        if (data.success) {
+
+    syncSingleStore(code).then(result => {
+        if (result.success) {
             showToast(`Sync triggered successfully for ${name}`, 'success');
-            // Auto-refresh ONLY this specific store's card
-            refreshSingleStore(code);
         } else {
-            showToast(`Sync failed: ${data.error || data.message}`, 'error');
-            btn.disabled = false;
+            showToast(`Sync failed for ${name}: ${result.error}`, 'error');
         }
-    })
-    .catch(err => {
-        btn.classList.remove('syncing');
-        btn.disabled = false;
-        showToast(`Network error during sync`, 'error');
     });
+}
+
+// Sync All — triggers sync on every card that currently has an enabled Sync Now button
+async function triggerSyncAll() {
+    const syncAllBtn = document.getElementById('btn-sync-all');
+    const labelEl = syncAllBtn ? syncAllBtn.querySelector('.btn-sync-all-text') : null;
+
+    // Collect every store whose card currently has an active (enabled) Sync Now button
+    const targets = [];
+    document.querySelectorAll('.store-card').forEach(card => {
+        const code = card.id.replace('card-', '');
+        const btn = document.getElementById(`btn-sync-${code}`);
+        if (btn && !btn.disabled && !btn.classList.contains('syncing')) {
+            targets.push(code);
+        }
+    });
+
+    if (targets.length === 0) {
+        showToast('No stores currently need syncing (all online stores are matched)', 'success');
+        return;
+    }
+
+    if (syncAllBtn) {
+        syncAllBtn.disabled = true;
+        syncAllBtn.classList.add('syncing');
+    }
+
+    let completed = 0;
+    let succeeded = 0;
+    let failed = 0;
+    const total = targets.length;
+
+    if (labelEl) labelEl.textContent = `Syncing 0/${total}...`;
+    showToast(`Syncing ${total} store(s)...`, 'success');
+
+    // Run 4 store syncs in parallel so Server 17 / stores stay stable
+    await runWithConcurrency(targets, 4, async (code) => {
+        const result = await syncSingleStore(code);
+        if (result.success) succeeded++;
+        else failed++;
+        completed++;
+        if (labelEl) labelEl.textContent = `Syncing ${completed}/${total}...`;
+    });
+
+    if (syncAllBtn) {
+        syncAllBtn.disabled = false;
+        syncAllBtn.classList.remove('syncing');
+    }
+    if (labelEl) labelEl.textContent = 'Sync All';
+
+    if (failed === 0) {
+        showToast(`✅ Sync All complete: ${succeeded}/${total} store(s) synced`, 'success');
+    } else {
+        showToast(`Sync All finished: ${succeeded} succeeded, ${failed} failed`, 'error');
+    }
 }
 
 // Refresh data for a single store card after sync (1 combined request)

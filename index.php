@@ -17,7 +17,7 @@ $totalStores = count($links);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Melcom POS Invoice Monitor</title>
     <link rel="icon" type="image/png" href="img/logo_circle.png?v=2">
-    <link rel="stylesheet" href="css/dashboard.css?v=3">
+    <link rel="stylesheet" href="css/dashboard.css?v=4">
 </head>
 <body>
 
@@ -103,6 +103,10 @@ $totalStores = count($links);
             <button class="tab-btn" data-filter="status-matched" style="color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.3);">Matched</button>
             <button class="tab-btn" data-filter="status-not-matched" style="color: #f87171; border: 1px solid rgba(248, 113, 113, 0.3);">Not Matched</button>
         </div>
+        <button id="btn-sync-all" class="btn-sync-all" title="Trigger sync on every store currently showing a Sync Now button">
+            <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+            <span class="btn-sync-all-text">Sync All</span>
+        </button>
         <div class="search-container">
             <input type="text" id="store-search" placeholder="Search by name, code, or IP (e.g. SPN, 4.6)" autocomplete="off">
         </div>
@@ -311,6 +315,6 @@ $totalStores = count($links);
     <!-- Toast Notifications Container -->
     <div class="toast-container" id="toast-container"></div>
 
-    <script src="js/dashboard.js?v=6"></script>
+    <script src="js/dashboard.js?v=7"></script>
 </body>
 </html>
