@@ -72,11 +72,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (state.selectedCards.size > 0) {
                 const codes = Array.from(state.selectedCards);
                 showToast(`Filtering ${codes.length} selected store(s)...`, 'success');
-                const [, centralMap] = await Promise.all([
-                    fetchStatus(true),
-                    fetchCentralCounts(true)
+                await fetchStatus(true);
+                resetStoreMetrics(codes);
+                // Run store fetches immediately AND central counts in parallel (never block cards!)
+                await Promise.all([
+                    fetchLiveStores(codes),
+                    fetchAndApplyCentralCounts(codes, true)
                 ]);
-                await fetchLiveStores(codes, centralMap);
             } else {
                 await fetchAllData(false); // Force fresh fetch for all
             }
@@ -260,21 +262,35 @@ async function fetchAllData(useCache) {
         // Only fetch live for stores that had no cached row for this date
         const missing = bulkResult && bulkResult.missing ? bulkResult.missing : [];
         if (missing.length > 0) {
-            const centralMap = await fetchCentralCounts(false);
-            await fetchLiveStores(missing, centralMap);
+            // Run store fetches immediately AND central counts in parallel so cards populate right away!
+            await Promise.all([
+                fetchLiveStores(missing),
+                fetchAndApplyCentralCounts(missing, false)
+            ]);
         }
         return;
     }
 
-    // Live Apply Filter path: fresh parallel ping + 1 bulk Central DB query simultaneously
-    const [, centralMap] = await Promise.all([
-        fetchStatus(true),
-        fetchCentralCounts(true)
-    ]);
-
+    // Live Apply Filter path: fresh parallel ping first, then store fetches + central counts IN PARALLEL
+    await fetchStatus(true);
     const allCodes = Object.keys(state.stores);
-    await fetchLiveStores(allCodes, centralMap);
+    resetStoreMetrics(allCodes);
+    await Promise.all([
+        fetchLiveStores(allCodes),
+        fetchAndApplyCentralCounts(allCodes, true)
+    ]);
     hideLoadingOverlay();
+}
+
+function resetStoreMetrics(storeCodes) {
+    storeCodes.forEach(code => {
+        if (state.stores[code]) {
+            state.stores[code]._lastInfo = {};
+            state.stores[code].central_count = null;
+            state.stores[code].central_alerts = null;
+            state.stores[code].central_manager = null;
+        }
+    });
 }
 
 async function fetchStatus(forceFresh = false) {
@@ -325,10 +341,36 @@ async function fetchCentralCounts(force = false) {
         const forceParam = force ? '&force=1' : '';
         const response = await fetch(`api/central_counts.php?date=${state.date}${forceParam}&_t=${Date.now()}`);
         const data = await response.json();
-        return (data && !data.error && data.counts) ? data.counts : {};
+        return (data && !data.error && data.counts) ? data.counts : null;
     } catch (e) {
         console.error('Error fetching bulk central counts:', e);
-        return {};
+        return null;
+    }
+}
+
+async function fetchAndApplyCentralCounts(storeCodes, force = false) {
+    const centralMap = await fetchCentralCounts(force);
+    if (!centralMap) return;
+
+    storeCodes.forEach(code => {
+        const cInfo = centralMap[code];
+        if (!cInfo) return;
+        if (!state.stores[code]) state.stores[code] = {};
+        const prev = state.stores[code]._lastInfo || {
+            count: state.stores[code].count ?? null,
+            store_alerts: state.stores[code].store_alerts ?? null,
+            count_manager: state.stores[code].count_manager ?? null
+        };
+        applyStoreData(code, {
+            ...prev,
+            central_count: cInfo.central_count,
+            central_alerts: cInfo.central_alerts,
+            central_manager: cInfo.central_manager
+        });
+    });
+
+    if (state.currentFilter !== 'all') {
+        filterStores();
     }
 }
 
@@ -336,52 +378,72 @@ function applyStoreData(code, info) {
     if (!info) return;
     if (!state.stores[code]) state.stores[code] = {};
 
-    state.stores[code].count = info.count;
-    state.stores[code].central_count = info.central_count;
-    state.stores[code].store_alerts = info.store_alerts;
-    state.stores[code].central_alerts = info.central_alerts;
-    state.stores[code]._lastInfo = info;
+    const prev = state.stores[code]._lastInfo || {};
+    const merged = {
+        ...prev,
+        ...info,
+        // Preserve already-fetched central counts if this update only carries store counts (null central)
+        central_count: info.central_count !== null && info.central_count !== undefined
+            ? info.central_count
+            : (prev.central_count ?? null),
+        central_alerts: info.central_alerts !== null && info.central_alerts !== undefined
+            ? info.central_alerts
+            : (prev.central_alerts ?? null),
+        central_manager: info.central_manager !== null && info.central_manager !== undefined
+            ? info.central_manager
+            : (prev.central_manager ?? null)
+    };
+
+    state.stores[code].count = merged.count;
+    state.stores[code].central_count = merged.central_count;
+    state.stores[code].store_alerts = merged.store_alerts;
+    state.stores[code].central_alerts = merged.central_alerts;
+    state.stores[code].count_manager = merged.count_manager;
+    state.stores[code].central_manager = merged.central_manager;
+    state.stores[code]._lastInfo = merged;
 
     const countEl = document.getElementById(`count-${code}`);
     if (countEl) {
-        const localText = info.count !== null && info.count !== undefined ? info.count : '-';
-        const centralText = info.central_count !== null && info.central_count !== undefined ? info.central_count : '-';
+        const localText = merged.count !== null && merged.count !== undefined ? merged.count : '-';
+        const centralText = merged.central_count !== null && merged.central_count !== undefined ? merged.central_count : '...';
         countEl.innerHTML = `<span class="inv-local">${localText}</span><span class="inv-divider">/</span><span class="inv-central">${centralText}</span>`;
         countEl.classList.remove('skeleton');
     }
 
     const alertsEl = document.getElementById(`alerts-${code}`);
     if (alertsEl) {
-        const localAlert = info.store_alerts !== null && info.store_alerts !== undefined ? info.store_alerts : '-';
-        const centralAlert = info.central_alerts !== null && info.central_alerts !== undefined ? info.central_alerts : '-';
+        const localAlert = merged.store_alerts !== null && merged.store_alerts !== undefined ? merged.store_alerts : '-';
+        const centralAlert = merged.central_alerts !== null && merged.central_alerts !== undefined ? merged.central_alerts : '...';
         alertsEl.innerHTML = `<span class="alert-store">${localAlert}</span><span class="inv-divider">/</span><span class="alert-central">${centralAlert}</span>`;
         alertsEl.classList.remove('skeleton');
     }
 
     const handoverEl = document.getElementById(`handover-${code}`);
     if (handoverEl) {
-        const storeManager = info.count_manager !== null && info.count_manager !== undefined ? info.count_manager : '-';
-        const centralManager = info.central_manager !== null && info.central_manager !== undefined ? info.central_manager : '-';
+        const storeManager = merged.count_manager !== null && merged.count_manager !== undefined ? merged.count_manager : '-';
+        const centralManager = merged.central_manager !== null && merged.central_manager !== undefined ? merged.central_manager : '...';
         handoverEl.innerHTML = `<span class="inv-local">${storeManager}</span><span class="inv-divider">/</span><span class="inv-central">${centralManager}</span>`;
         handoverEl.classList.remove('skeleton');
     }
 
     // Update departmental sync times
-    updateMiniSyncTime(code, 'inv', info.last_entry);
-    updateMiniSyncTime(code, 'alert', info.last_alert);
-    updateMiniSyncTime(code, 'mgr', info.last_manager);
+    updateMiniSyncTime(code, 'inv', merged.last_entry);
+    updateMiniSyncTime(code, 'alert', merged.last_alert);
+    updateMiniSyncTime(code, 'mgr', merged.last_manager);
 
     // Update sync status if included
-    if (info.last_sync !== undefined) {
-        state.stores[code].lastSync = info.last_sync;
-        state.stores[code].isBehind = info.is_behind;
-        state.stores[code].daysBehind = info.days_behind;
-        state.stores[code].isAhead = info.is_ahead;
+    if (merged.last_sync !== undefined) {
+        state.stores[code].lastSync = merged.last_sync;
+        state.stores[code].isBehind = merged.is_behind;
+        state.stores[code].daysBehind = merged.days_behind;
+        state.stores[code].isAhead = merged.is_ahead;
         updateCardStatus(code);
     }
 
-    // Update Match Status & Sync button
-    updateMatchStatus(code, info);
+    // Update Match Status & Sync button only once central counts have arrived
+    if (merged.central_count !== null && merged.central_count !== undefined) {
+        updateMatchStatus(code, merged);
+    }
 }
 
 function recountSyncTotals() {
@@ -403,28 +465,21 @@ function recountSyncTotals() {
     document.getElementById('val-ahead').textContent = aheadCount;
 }
 
-async function fetchLiveStores(storeCodes, centralMap = {}) {
+async function fetchLiveStores(storeCodes) {
     // Show skeletons on target stores
     storeCodes.forEach(code => {
         const el = document.getElementById(`count-${code}`);
         if (el) el.classList.add('skeleton');
     });
 
-    const hasCentralMap = centralMap && Object.keys(centralMap).length > 0;
-
     // Controlled concurrency (8 workers) keeps Server 20 responsive across ~8 concurrent users
     await runWithConcurrency(storeCodes, 8, async (code) => {
-        const cInfo = centralMap[code] || { central_count: 0, central_alerts: 0, central_manager: 0 };
-
         // If store was just verified offline, skip waiting for a remote PDO timeout
         if (state.stores[code] && state.stores[code].online === false) {
             applyStoreData(code, {
                 count: 0,
-                central_count: cInfo.central_count,
                 store_alerts: 0,
-                central_alerts: cInfo.central_alerts,
                 count_manager: 0,
-                central_manager: cInfo.central_manager,
                 last_entry: null,
                 last_alert: null,
                 last_manager: null,
@@ -437,11 +492,8 @@ async function fetchLiveStores(storeCodes, centralMap = {}) {
         }
 
         try {
-            const centralParams = hasCentralMap
-                ? `&skip_central=1&cc=${cInfo.central_count}&ca=${cInfo.central_alerts}&cm=${cInfo.central_manager}`
-                : '';
             const response = await fetch(
-                `api/store_invoice_count.php?store_code=${code}&date=${state.date}${centralParams}&_t=${Date.now()}`
+                `api/store_invoice_count.php?store_code=${code}&date=${state.date}&skip_central=1&_t=${Date.now()}`
             );
             const data = await response.json();
             const info = data[code];

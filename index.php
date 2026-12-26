@@ -311,6 +311,6 @@ $totalStores = count($links);
     <!-- Toast Notifications Container -->
     <div class="toast-container" id="toast-container"></div>
 
-    <script src="js/dashboard.js?v=3"></script>
+    <script src="js/dashboard.js?v=4"></script>
 </body>
 </html>

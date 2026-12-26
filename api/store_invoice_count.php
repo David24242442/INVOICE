@@ -202,12 +202,16 @@ try {
     $countManager = 0;
 }
 
-// 3. Central counts: either use pre-fetched bulk values (when skip_central=1) or query Server 17 (READ ONLY)
-$centralCount = isset($_GET['cc']) ? (int)$_GET['cc'] : 0;
-$centralAlerts = isset($_GET['ca']) ? (int)$_GET['ca'] : 0;
-$centralManager = isset($_GET['cm']) ? (int)$_GET['cm'] : 0;
+// 3. Central counts: either use pre-fetched values, leave pending (when skip_central=1 without cc), or query Server 17 (READ ONLY)
+$hasProvidedCentral = isset($_GET['cc']);
+$centralCount = $hasProvidedCentral ? (int)$_GET['cc'] : null;
+$centralAlerts = isset($_GET['ca']) ? (int)$_GET['ca'] : ($hasProvidedCentral ? 0 : null);
+$centralManager = isset($_GET['cm']) ? (int)$_GET['cm'] : ($hasProvidedCentral ? 0 : null);
 
 if (!$skipCentral) {
+    $centralCount = 0;
+    $centralAlerts = 0;
+    $centralManager = 0;
     try {
         $centralDb = new PDO(
             "mysql:host=192.168.0.17;dbname=invcentral;charset=utf8",
@@ -269,31 +273,57 @@ $result['is_ahead'] = $isAhead;
 
 // 4. Update local Server 20 cache (Inv_dashboard only — never touches store/central DBs)
 try {
-    $cacheStmt = $bdd->prepare("
-        INSERT INTO invoice_cache (
-            store_code, invoice_date, invoice_count, central_count,
-            store_alerts, central_alerts, count_manager, central_manager,
-            last_entry_time, last_alert_time, last_manager_time, last_sync_time, fetched_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-        ON DUPLICATE KEY UPDATE
-            invoice_count = VALUES(invoice_count),
-            central_count = VALUES(central_count),
-            store_alerts = VALUES(store_alerts),
-            central_alerts = VALUES(central_alerts),
-            count_manager = VALUES(count_manager),
-            central_manager = VALUES(central_manager),
-            last_entry_time = VALUES(last_entry_time),
-            last_alert_time = VALUES(last_alert_time),
-            last_manager_time = VALUES(last_manager_time),
-            last_sync_time = VALUES(last_sync_time),
-            fetched_at = VALUES(fetched_at)
-    ");
-    $cacheStmt->execute([
-        $storeCode, $date, $count, $centralCount,
-        $storeAlerts, $centralAlerts, $countManager, $centralManager,
-        $lastEntry, $lastAlert, $lastManager, $lastSync
-    ]);
+    if ($skipCentral && !$hasProvidedCentral) {
+        // Store-only update: preserve any existing central counts in local cache
+        $cacheStmt = $bdd->prepare("
+            INSERT INTO invoice_cache (
+                store_code, invoice_date, invoice_count,
+                store_alerts, count_manager,
+                last_entry_time, last_alert_time, last_manager_time, last_sync_time, fetched_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+            ON DUPLICATE KEY UPDATE
+                invoice_count = VALUES(invoice_count),
+                store_alerts = VALUES(store_alerts),
+                count_manager = VALUES(count_manager),
+                last_entry_time = VALUES(last_entry_time),
+                last_alert_time = VALUES(last_alert_time),
+                last_manager_time = VALUES(last_manager_time),
+                last_sync_time = VALUES(last_sync_time),
+                fetched_at = VALUES(fetched_at)
+        ");
+        $cacheStmt->execute([
+            $storeCode, $date, $count,
+            $storeAlerts, $countManager,
+            $lastEntry, $lastAlert, $lastManager, $lastSync
+        ]);
+    } else {
+        $cacheStmt = $bdd->prepare("
+            INSERT INTO invoice_cache (
+                store_code, invoice_date, invoice_count, central_count,
+                store_alerts, central_alerts, count_manager, central_manager,
+                last_entry_time, last_alert_time, last_manager_time, last_sync_time, fetched_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+            ON DUPLICATE KEY UPDATE
+                invoice_count = VALUES(invoice_count),
+                central_count = VALUES(central_count),
+                store_alerts = VALUES(store_alerts),
+                central_alerts = VALUES(central_alerts),
+                count_manager = VALUES(count_manager),
+                central_manager = VALUES(central_manager),
+                last_entry_time = VALUES(last_entry_time),
+                last_alert_time = VALUES(last_alert_time),
+                last_manager_time = VALUES(last_manager_time),
+                last_sync_time = VALUES(last_sync_time),
+                fetched_at = VALUES(fetched_at)
+        ");
+        $cacheStmt->execute([
+            $storeCode, $date, $count, (int)$centralCount,
+            $storeAlerts, (int)$centralAlerts, $countManager, (int)$centralManager,
+            $lastEntry, $lastAlert, $lastManager, $lastSync
+        ]);
+    }
 } catch (PDOException $e) {}
 
 echo json_encode([$storeCode => $result]);
