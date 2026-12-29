@@ -52,7 +52,10 @@ document.addEventListener('DOMContentLoaded', () => {
         state.date = e.target.value;
     });
 
-    // Explicit Apply button with loading spinner
+    // Explicit Apply button with smart shared-cache strategy:
+    // - Today (ongoing invoices): show shared cache IMMEDIATELY, then continue live-updating every card
+    // - Past dates (completed invoices): load instantly from shared cache if already synced by another user
+    //   (only fetching missing stores, unless "Live" checkbox is ticked or specific cards are selected)
     document.getElementById('btn-apply-filter').addEventListener('click', async () => {
         // Guarantee we capture the exact date currently in the picker input
         const datePicker = document.getElementById('date-picker');
@@ -60,35 +63,92 @@ document.addEventListener('DOMContentLoaded', () => {
             state.date = datePicker.value;
         }
 
+        const forceLiveCheckbox = document.getElementById('force-live-toggle');
+        const forceLive = forceLiveCheckbox ? forceLiveCheckbox.checked : false;
+        const todayStr = new Date().toISOString().split('T')[0];
+        const isToday = (state.date === todayStr);
+
         const applyBtn = document.getElementById('btn-apply-filter');
         const originalText = applyBtn.innerHTML;
         
         applyBtn.innerHTML = '<span class="spinner" style="width:14px;height:14px;border-width:2px;margin-right:6px;"></span> Loading...';
         applyBtn.disabled = true;
         applyBtn.style.pointerEvents = 'none';
+
+        let completionMsg = `✅ Filter complete — all stores updated for ${state.date}`;
         
         try {
-            // If cards are selected, only fetch for those cards
+            // Case 1: Specific cards selected — always live-refresh just those selected cards
             if (state.selectedCards.size > 0) {
                 const codes = Array.from(state.selectedCards);
                 showToast(`Filtering ${codes.length} selected store(s)...`, 'success');
                 await fetchStatus(true);
-                await fetchLiveStores(codes);
+                await fetchLiveStores(codes, true);
+                completionMsg = `✅ Filter complete for ${codes.length} selected store(s)`;
+            } else if (!isToday && !forceLive) {
+                // Case 2: Past date (completed invoices) — use shared cache instantly!
+                const [, bulkResult] = await Promise.all([
+                    fetchStatus(false),
+                    fetchBulkCache()
+                ]);
+
+                for (const code of Object.keys(state.stores)) {
+                    if (state.stores[code]._lastInfo) {
+                        updateMatchStatus(code, state.stores[code]._lastInfo);
+                    }
+                }
+                recountSyncTotals();
+                if (state.currentFilter !== 'all') {
+                    filterStores();
+                }
+
+                const missing = bulkResult && bulkResult.missing ? bulkResult.missing : [];
+                if (missing.length === 0) {
+                    const ageText = formatCacheAge(bulkResult ? bulkResult.age_sec : null);
+                    completionMsg = `⚡ Loaded ${state.date} from shared cache${ageText}`;
+                } else {
+                    showToast(`Loaded cached stores — fetching ${missing.length} remaining store(s)...`, 'success');
+                    await fetchLiveStores(missing, true);
+                    completionMsg = `✅ Filter complete — ${state.date} saved to shared cache for all users`;
+                }
+            } else if (isToday && !forceLive) {
+                // Case 3: Today (ongoing live invoices) — show shared cache IMMEDIATELY, then update live in place!
+                const [, bulkResult] = await Promise.all([
+                    fetchStatus(true),
+                    fetchBulkCache()
+                ]);
+
+                for (const code of Object.keys(state.stores)) {
+                    if (state.stores[code]._lastInfo) {
+                        updateMatchStatus(code, state.stores[code]._lastInfo);
+                    }
+                }
+                recountSyncTotals();
+
+                const cachedCount = bulkResult && bulkResult.stores ? Object.keys(bulkResult.stores).length : 0;
+                if (cachedCount > 0) {
+                    showToast(`Showing cached data — refreshing live invoices for ${state.date}...`, 'success');
+                }
+
+                // Continue and complete with fresh live data (without blanking out cached numbers!)
+                const allCodes = Object.keys(state.stores);
+                await fetchLiveStores(allCodes, cachedCount === 0);
+                completionMsg = `✅ Live update complete for ${state.date}`;
             } else {
-                await fetchAllData(false); // Force fresh fetch for all
+                // Case 4: Force Live checked — full live refresh for all stores
+                await fetchAllData(false);
+                completionMsg = `✅ Live refresh complete for ${state.date}`;
             }
         } catch (error) {
             console.error("Filter failed:", error);
             showToast("Failed to refresh some stores. Check console for details.", "error");
+            completionMsg = null;
         } finally {
             applyBtn.innerHTML = originalText;
             applyBtn.disabled = false;
             applyBtn.style.pointerEvents = 'auto';
-            // Completion notification
-            if (state.selectedCards.size > 0) {
-                showToast(`✅ Filter complete for ${state.selectedCards.size} selected store(s)`, 'success');
-            } else {
-                showToast(`✅ Filter complete — all stores updated for ${state.date}`, 'success');
+            if (completionMsg) {
+                showToast(completionMsg, 'success');
             }
         }
     });
@@ -467,12 +527,23 @@ async function fetchStoreWithRetry(url, maxRetries = 2) {
     throw lastError;
 }
 
-async function fetchLiveStores(storeCodes) {
-    // Show skeletons on target stores
-    storeCodes.forEach(code => {
-        const el = document.getElementById(`count-${code}`);
-        if (el) el.classList.add('skeleton');
-    });
+function formatCacheAge(ageSec) {
+    if (ageSec === null || ageSec === undefined || isNaN(ageSec)) return '';
+    if (ageSec < 60) return ` (updated ${ageSec}s ago)`;
+    const mins = Math.floor(ageSec / 60);
+    if (mins < 60) return ` (updated ${mins}m ago)`;
+    const hrs = Math.floor(mins / 60);
+    return ` (updated ${hrs}h ago)`;
+}
+
+async function fetchLiveStores(storeCodes, showSkeletons = true) {
+    // Optionally show skeletons on target stores (skipped when updating live over visible cached data)
+    if (showSkeletons) {
+        storeCodes.forEach(code => {
+            const el = document.getElementById(`count-${code}`);
+            if (el) el.classList.add('skeleton');
+        });
+    }
 
     // Controlled concurrency (5 workers) keeps Server 20/17 stable under ~8 users and auto-retries transient drops
     await runWithConcurrency(storeCodes, 5, async (code) => {

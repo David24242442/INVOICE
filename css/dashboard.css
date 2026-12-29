@@ -991,6 +991,32 @@ tr:hover td {
     transform: translateY(0);
 }
 
+.force-live-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.2s ease;
+}
+
+.force-live-toggle:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.force-live-toggle input {
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
 /* ============================================
    REFRESH STATUS BUTTON
    ============================================ */

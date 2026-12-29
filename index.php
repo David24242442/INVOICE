@@ -17,7 +17,7 @@ $totalStores = count($links);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Melcom POS Invoice Monitor</title>
     <link rel="icon" type="image/png" href="img/logo_circle.png?v=2">
-    <link rel="stylesheet" href="css/dashboard.css?v=4">
+    <link rel="stylesheet" href="css/dashboard.css?v=5">
 </head>
 <body>
 
@@ -41,6 +41,10 @@ $totalStores = count($links);
             <div class="date-filter-group">
                 <input type="date" id="date-picker" class="date-picker">
                 <button id="btn-apply-filter" class="btn-apply">Apply Filter</button>
+                <label class="force-live-toggle" title="Force live pull from all stores even for past dates already in shared cache">
+                    <input type="checkbox" id="force-live-toggle">
+                    <span>Live</span>
+                </label>
                 <button id="btn-refresh-status" class="btn-refresh-status" title="Refresh server status only (no data pull)">
                     <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                     <span class="spinner" style="display:none;"></span>
@@ -315,6 +319,6 @@ $totalStores = count($links);
     <!-- Toast Notifications Container -->
     <div class="toast-container" id="toast-container"></div>
 
-    <script src="js/dashboard.js?v=7"></script>
+    <script src="js/dashboard.js?v=8"></script>
 </body>
 </html>

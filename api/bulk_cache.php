@@ -19,13 +19,15 @@ $missing = [];
 
 // Fetch cached rows for the requested date from local Server 20 DB (Inv_dashboard)
 $rowsByStore = [];
+$latestAgeSec = null;
 try {
     // Try including last_sync_time column; fall back gracefully if column not yet added
     try {
         $stmt = $bdd->prepare("
             SELECT store_code, invoice_count, central_count, store_alerts, central_alerts,
                    count_manager, central_manager, last_entry_time, last_alert_time,
-                   last_manager_time, last_sync_time
+                   last_manager_time, last_sync_time,
+                   TIMESTAMPDIFF(SECOND, fetched_at, NOW()) AS age_sec
             FROM invoice_cache
             WHERE invoice_date = ?
         ");
@@ -34,7 +36,8 @@ try {
         $stmt = $bdd->prepare("
             SELECT store_code, invoice_count, central_count, store_alerts, central_alerts,
                    count_manager, central_manager, last_entry_time, last_alert_time,
-                   last_manager_time, NULL AS last_sync_time
+                   last_manager_time, NULL AS last_sync_time,
+                   TIMESTAMPDIFF(SECOND, fetched_at, NOW()) AS age_sec
             FROM invoice_cache
             WHERE invoice_date = ?
         ");
@@ -43,6 +46,12 @@ try {
 
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $rowsByStore[$row['store_code']] = $row;
+        if (isset($row['age_sec']) && $row['age_sec'] !== null) {
+            $age = (int)$row['age_sec'];
+            if ($latestAgeSec === null || $age < $latestAgeSec) {
+                $latestAgeSec = $age;
+            }
+        }
     }
 } catch (PDOException $e) {
     // Return empty cache on local DB error
@@ -104,5 +113,6 @@ foreach ($links as $code => $_) {
 echo json_encode([
     'date' => $date,
     'stores' => $stores,
-    'missing' => $missing
+    'missing' => $missing,
+    'age_sec' => $latestAgeSec
 ]);
