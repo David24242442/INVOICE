@@ -17,7 +17,7 @@ $totalStores = count($links);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Melcom POS Invoice Monitor</title>
     <link rel="icon" type="image/png" href="img/logo_circle.png?v=2">
-    <link rel="stylesheet" href="css/dashboard.css?v=5">
+    <link rel="stylesheet" href="css/dashboard.css?v=6">
 </head>
 <body>
 
