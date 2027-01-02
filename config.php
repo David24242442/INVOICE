@@ -14,10 +14,16 @@ define('SERVER_17_API_URL', 'http://192.168.0.17/invcentral/sync/');
 define('CONNECT_TIMEOUT_SEC', 5); // 5 seconds for ping/connectivity checks
 define('QUERY_TIMEOUT_SEC', 10); // 10 seconds for executing read queries
 
-// Define the regions and store categories
+// Define the regions and store categories (grouped by Ghana Regions)
 $regions = [
-    'accra_mall' => 'Accra Mall Shops',
+    'accra_mall' => 'Accra Malls',
     'accra_shops' => 'Accra Shops',
     'accra_mini' => 'Accra Mini',
-    'kumasi' => 'Kumasi Shops'
+    'kumasi' => 'Ashanti',
+    'central' => 'Central',
+    'western' => 'Western',
+    'eastern' => 'Eastern',
+    'volta' => 'Volta',
+    'bono' => 'Bono',
+    'northern' => 'Northern Belt'
 ];
